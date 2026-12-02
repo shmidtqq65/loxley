@@ -150,3 +150,17 @@ test('scan shows the block-0 bundle and whether the dev sold', async () => {
   assert.equal(r.code, 0, r.all);
   assert.ok(r.out.includes('block-0 bundle') && r.out.includes('taken in the launch block') && r.out.includes('dev sold'), r.out);
 });
+
+/* last in this file: it moves the mock's head 3 000 blocks on. a launch older than any window still shows its
+   block-0 bundle and the deployer's sell, read from the launch block and not from a window behind the head */
+test('scan on a launch older than 2 000 blocks still sees the block-0 bundle and the dev sell', async () => {
+  const e = M.launchNow('OLDIE', { buys: 6, real: 0.3, deployer: '0x' + 'd9'.repeat(20) });
+  M.devSell(e.token, 2);
+  M.state.head += 3000;
+  const r = await run(['scan', e.token]);
+  assert.equal(r.code, 0, r.all);
+  const bundle = (r.out.match(/block-0 bundle\s+([0-9.]+)% of supply taken in the launch block by (\d+) wallet/) || []);
+  assert.ok(bundle.length && parseFloat(bundle[1]) > 0 && parseInt(bundle[2], 10) >= 1, 'block-0 bundle seen:\n' + r.out);
+  assert.ok(/dev sold\s+1 sell · 2\.00% of supply/.test(r.out), 'dev sell seen:\n' + r.out);
+  assert.ok(!/dev sold\s+nothing on the curve/.test(r.out), r.out);
+});

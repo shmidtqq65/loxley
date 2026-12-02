@@ -147,11 +147,12 @@ function makeTrader(ctx, wallet) {
   }
   /* the curve in one breath: reserves, fees, flags, and the opening tax for the wallet that would buy.
      one multicall3 request instead of 13 rpc round-trips. falls back to one call each when the
-     multicall contract is not on the chain. */
+     multicall contract is not on the chain. the reads a trade decision rests on (reserves, threshold, the
+     graduation flags, the fees) fail closed: a missing one throws, it never becomes false or 0. only the
+     optional views keep a default, the same ones that had one before the batch. */
   async function curveState(curve, who) {
     const c = getAddress(curve);
     const whoAddr = who ? getAddress(who) : '0x0000000000000000000000000000000000000001';
-    const pad32 = a => '0x' + String(a).replace(/^0x/, '').toLowerCase().padStart(64, '0');
     const calls = [
       { to: c, data: encodeFunctionData({ abi: ABI.curve, functionName: 'getReserves', args: [] }) },
       { to: c, data: encodeFunctionData({ abi: ABI.curve, functionName: 'realQuoteReserve', args: [] }) },
@@ -172,7 +173,10 @@ function makeTrader(ctx, wallet) {
     const res = d('getReserves', 0), real = d('realQuoteReserve', 1), sellable = d('sellableTokens', 2), reserved = d('reservedTokens', 3);
     const thr = d('graduationThreshold', 4), ready = d('readyToGraduate', 5), grad = d('graduated', 6), fee = d('feeBps', 7), ctax = d('creatorTaxBps', 8);
     const native = d('isNativeQuote', 9), pair = d('pairToken', 10), launchedAt = d('launchedAt', 11), snipe = d('currentSnipeTaxBps', 12);
-    return { curve: c, quoteReserve: res ? res[0] : null, tokenReserve: res ? res[1] : null, real: real || 0n, phantom: res && real ? res[0] - real : null, sellableTokens: sellable, reservedTokens: reserved || 0n, threshold: thr, ready: !!ready, graduated: !!grad, feeBps: fee, creatorTaxBps: ctax, isNativeQuote: native == null ? true : !!native, pairToken: pair || ZERO, launchedAt: launchedAt ? Number(launchedAt) * 1000 : 0, openingTaxBps: snipe == null ? null : Number(snipe), fill: thr && thr > 0n ? Number((real || 0n) * 10000n / thr) / 10000 : null, price: res && res[1] > 0n ? Number(res[0]) / Number(res[1]) : null };
+    const required = { getReserves: res, realQuoteReserve: real, graduationThreshold: thr, readyToGraduate: ready, graduated: grad, feeBps: fee, creatorTaxBps: ctax };
+    const missing = Object.keys(required).filter(k => required[k] == null);
+    if (missing.length) { const e = new Error('curve ' + c + ' did not answer ' + missing.join(', ') + ': not trading on a guess'); e.code = 'CURVE_READ'; e.missing = missing; throw e; }
+    return { curve: c, quoteReserve: res[0], tokenReserve: res[1], real, phantom: real != null ? res[0] - real : null, sellableTokens: sellable, reservedTokens: reserved == null ? 0n : reserved, threshold: thr, ready, graduated: grad, feeBps: fee, creatorTaxBps: ctax, isNativeQuote: native == null ? true : native, pairToken: pair == null ? ZERO : pair, launchedAt: launchedAt == null ? 0 : Number(launchedAt) * 1000, openingTaxBps: snipe == null ? null : Number(snipe), fill: thr > 0n ? Number(real * 10000n / thr) / 10000 : null, price: res[1] > 0n ? Number(res[0]) / Number(res[1]) : null };
   }
   const balance = who => pub.getBalance({ address: getAddress(who || account.address) });
   const tokenBalance = (token, who) => read(getAddress(token), ABI.erc20, 'balanceOf', [getAddress(who || account.address)]);
