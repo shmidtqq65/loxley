@@ -189,3 +189,41 @@ test('forget removes the keystore and the trading commands refuse without a wall
   const show = await run(['wallet']);
   assert.equal(show.code, 0); assert.ok(show.out.includes('none'));
 });
+
+/* curveState reads the curve in one multicall; the reads a trade rests on fail closed, the optional ones keep a default */
+function directTrader() {
+  const env = Object.assign(require('../cli/env').load(), M.env, { RPC_SPACING_MS: '0', RPC_LOGS_SPACING_MS: '0', HTTP_TIMEOUT_MS: '4000' });
+  const log = { dim() { }, info() { }, warn() { }, error() { }, raw() { } };
+  const { makeChain } = require('../cli/chain');
+  return trade.makeTrader({ env, log, chain: makeChain(env, log) }, null);
+}
+
+test('curveState: a reverting graduated or readyToGraduate throws instead of reading as false', async () => {
+  const T = directTrader();
+  const cv = M.curve(FRESH.replace('0x3', '0xc'));
+  const curve = cv.launch.curve;
+  const ok = await T.curveState(curve);
+  assert.equal(ok.graduated, false); assert.equal(ok.ready, false); assert.equal(typeof ok.feeBps, 'bigint');
+  for (const fn of ['graduated', 'readyToGraduate']) {
+    cv.reverts = { [fn]: true };
+    try { await assert.rejects(T.curveState(curve), e => e.code === 'CURVE_READ' && e.missing.includes(fn) && e.message.includes(fn)); }
+    finally { cv.reverts = null; }
+  }
+  /* the optional views keep their old defaults: a reverting sellableTokens is null, a reverting launchedAt is 0 */
+  cv.reverts = { sellableTokens: true, launchedAt: true };
+  try { const s = await T.curveState(curve); assert.equal(s.sellableTokens, null); assert.equal(s.launchedAt, 0); assert.equal(s.graduated, false); }
+  finally { cv.reverts = null; }
+});
+
+test('curveState: a fresh curve with real == 0 still has a phantom', async () => {
+  const T = directTrader();
+  const cv = M.curve(FRESH.replace('0x3', '0xc'));
+  const was = { real: cv.realWei, quote: cv.quoteWei };
+  cv.realWei = 0n; cv.quoteWei = M.state.phantom;
+  try {
+    const s = await T.curveState(cv.launch.curve);
+    assert.equal(s.real, 0n);
+    assert.equal(s.phantom, s.quoteReserve, 'phantom is the whole quote reserve when nothing real is in');
+    assert.equal(s.fill, 0);
+  } finally { cv.realWei = was.real; cv.quoteWei = was.quote; }
+});

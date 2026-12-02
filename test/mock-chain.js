@@ -181,6 +181,7 @@ function start(opts) {
     const log = (address, topics, dat) => logs.push({ address, topics, data: dat });
     if (cv) {
       const e = cv.launch;
+      if (cv.reverts && cv.reverts[fn]) revert(fn + ' reverted'); /* a lever for the tests: curve(c).reverts = { graduated: true } */
       switch (fn) {
         case 'getReserves': return { result: enc(fn, [cv.quoteWei, cv.tokenReserveWei]) };
         case 'realQuoteReserve': return { result: enc(fn, cv.realWei) };
